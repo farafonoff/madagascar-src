@@ -18,6 +18,7 @@
 */
 #include <rsf.h>
 #include <mpi.h>
+#include "swapfile.h"
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -104,9 +105,7 @@ void prertm2_oper(bool adj, float **mm)
     int ix, iz, is, it, ir, rx, v1, v2;
     float **u0, **u1, **u2, **temp, **permm, **sou2, ***wave, **localsum;
     float **dd;
-    FILE *swap;
-    
-    swap=fopen("temswap.bin","wb+");
+    MPI_File swap;
     
     if(adj) memset(mm[0], 0, nz*nvx*sizeof(float));
     
@@ -192,6 +191,7 @@ void prertm2_oper(bool adj, float **mm)
         MPI_Reduce(localsum[0], mm[0], nz*nvx, MPI_FLOAT, MPI_SUM, 0, MPI_COMM_WORLD);
         
     }else{/* modeling */
+        swap=swap_open(MPI_COMM_WORLD, cpuid);
         
         for(is=cpuid; is<ns; is+=numprocs){
             if(verb) sf_warning("ishot @@@ nshot: %d %d cpuid=%d modeling", is+1, ns, cpuid);
@@ -258,22 +258,17 @@ void prertm2_oper(bool adj, float **mm)
                 }
             } //end of it
             
-            fseeko(swap, is*nr*nt*sizeof(float), 0);
-            fwrite(dd[0], sizeof(float)*nt, nr, swap);
+            swap_write(swap, (long long)is*nr*nt, (long long)nr*nt, dd[0]);
         }// end of shot
-        MPI_Barrier(MPI_COMM_WORLD);
+        swap_commit(swap, MPI_COMM_WORLD);
         
         if(cpuid==0){
             for(is=0; is<ns; is++){
-                fseeko(swap, is*nr*nt*sizeof(float), 0);
-                if (!fread(dd[0], sizeof(float)*nt, nr, swap))
-                    abort();
+                swap_read(swap, (long long)is*nr*nt, (long long)nr*nt, dd[0]);
                 sf_floatwrite(dd[0], nr * nt, out);
             }
-            fclose(swap);
-            remove("temswap.bin");                     
         }
-        MPI_Barrier(MPI_COMM_WORLD);
+        swap_close(&swap, MPI_COMM_WORLD, cpuid);
     }// end of if
 }
 

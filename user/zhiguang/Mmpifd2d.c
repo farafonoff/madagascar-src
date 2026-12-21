@@ -19,6 +19,7 @@
 
 #include <rsf.h>
 #include <mpi.h>
+#include "swapfile.h"
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -50,7 +51,7 @@ int main(int argc, char* argv[])
 	float **vv, *ww, **dd, **irho;
 	float **read, **p0, **p1, **p2, *rr, **term, **tmparray;
 
-	FILE *swap;
+	MPI_File swap;
 
 	MPI_Comm comm=MPI_COMM_WORLD;
 
@@ -71,7 +72,7 @@ int main(int argc, char* argv[])
 	Fw = sf_input("wavelet"); /* source wavelet */
 	Fdat = sf_output("--output"); /* shot data */
 
-	swap=fopen("temswap.bin","wb+");
+	swap=swap_open(comm, cpuid);
 
 	if (!sf_histint(Fv, "n1", &nz)) sf_error("No n1= in input"); 
 	if (!sf_histint(Fv, "n2", &nx)) sf_error("No n2= in input");
@@ -251,26 +252,19 @@ int main(int argc, char* argv[])
                 apply_sponge(p1);
             } // end of time loop
 
-            fseeko(swap, is*nr*nt*sizeof(float), SEEK_SET);
-            fwrite(dd[0], sizeof(float), nr*nt, swap);
+            swap_write(swap, (long long)is*nr*nt, (long long)nr*nt, dd[0]);
 
         }// end of shot loop
-        fclose(swap);
-        MPI_Barrier(comm);
+        swap_commit(swap, comm);
 
         /* transfer data to Fdat */
         if(cpuid==0){
-            swap=fopen("temswap.bin", "rb");
             for(is=0; is<ns; is++){
-                fseeko(swap, is*nr*nt*sizeof(float), SEEK_SET);
-                if (!fread(dd[0], sizeof(float), nr*nt, swap))
-					abort();
+                swap_read(swap, (long long)is*nr*nt, (long long)nr*nt, dd[0]);
 				sf_floatwrite(dd[0], nr * nt, Fdat);
 			}
-            fclose(swap);
-            remove("temswap.bin");
         }
-        MPI_Barrier(comm);
+        swap_close(&swap, comm, cpuid);
 
         free(*vv); free(vv);
         free(*rho); free(rho);
